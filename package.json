@@ -1,0 +1,23 @@
+{
+  "name": "colla",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Colla - 团队协同研发平台：Wiki 为唯一事实来源，人 / Bot / MCP 共用同一套权限与审计",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --filter @colla/shared build && pnpm --filter @colla/api build && pnpm --filter @colla/mcp-server build && pnpm --filter @colla/web build",
+    "build:server": "pnpm --filter @colla/shared build && pnpm --filter @colla/api build",
+    "dev": "pnpm --filter @colla/shared build && pnpm -r --parallel dev",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm --filter @colla/shared build && pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "migrate": "pnpm --filter @colla/api migrate",
+    "format": "prettier --write \"**/*.{ts,tsx,md,json,yml}\""
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3"
+  }
+}

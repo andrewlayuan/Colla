@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# runtime
+*.log
+coverage/
+.DS_Store
+.turbo/
+
+# stale build output kept by rename
+.next*/
