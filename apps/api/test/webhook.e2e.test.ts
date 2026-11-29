@@ -127,7 +127,15 @@ describe('POST /api/webhooks/gitee（token 模式）', () => {
     expect(cross.status).toBe(403);
   });
 
-  it('超出限流 → 429（放在最后，避免影响其他用例）', async () => {
+  it('合法（验签通过）的请求不受限流影响：连续 320 个合法请求全部 200', async () => {
+    const statuses = new Set<number>();
+    for (let i = 0; i < 320; i += 1) {
+      statuses.add((await post(good(), { garbage: i })).status);
+    }
+    expect([...statuses]).toEqual([200]);
+  }, 60_000);
+
+  it('超出限流 → 429（只统计验签失败；放在最后，避免影响其他用例）', async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 301; i += 1) {
       const res = await post(good({ [TOKEN_HEADER]: 'bad-bad-bad-bad-bad' }), {});

@@ -26,7 +26,9 @@ Gitee 上已登记仓库的 Issue / Pull Request / 评论变化，自动沉淀�
 以下信息来自第三方开源实现，本轮未能从 Gitee 官方文档核实。实现时采用的假设：
 `X-Gitee-Event` 取 `Issue Hook` / `Merge Request Hook` / `Note Hook`；评论用 `noteable_type`（`Issue` / `PullRequest`）指向所属对象；
 `hmac` 模式的 `X-Gitee-Token` 为 `base64(HMAC-SHA256(secret, timestamp + "\n" + secret))`；`token` 模式为明文密钥。
-事件路由集中在 `parse-gitee.ts` 的 `EVENT_ROUTES`，签名公式集中在 `verify.ts` 的 `computeGiteeSign`，校准时只需改这两处与 fixture。
+校准时可能要改的地方（不止两处）：`parse-gitee.ts` 的 `EVENT_ROUTES`、`NOTEABLE_KINDS` 与各 zod 字段路径；`verify.ts` 的 `computeGiteeSign`、URL 解码与秒/毫秒判定；
+`webhooks.controller.ts` 里读取的请求头名（`x-gitee-event` / `x-gitee-token` / `x-gitee-timestamp` / `x-gitee-delivery` 本身也是假设）；
+若签名绑定了 body，还要在 `bootstrap.ts` 保留原始字节；最后替换 `test/fixtures/gitee`。
 
 待核实项：
 
@@ -101,7 +103,8 @@ CREATE TABLE webhook_events (
    - `token`：比对 `X-Gitee-Token` 与密钥。
    - `hmac`：按抓包确认的算法校验，并要求 `X-Gitee-Timestamp` 在时间窗内。
 3. 验签失败：返回 403，不记录 body、不写审计，仅记录失败原因（不含请求内容）。
-4. 限流：按来源 IP（`remoteAddress`）使用现有 `RateLimiter`，300 次/分钟，超限 429；限流先于验签。
+4. 限流：只统计验签失败——按来源 IP（`remoteAddress`）使用现有 `RateLimiter`，失败 300 次/分钟后返回 429。验签通过的投递不受限流影响，
+   这样反向代理后所有来源共用一个 IP 时，未认证的洪泛也挡不住真实的 Gitee 投递。
 5. 验签通过后，处理失败返回 5xx 让 Gitee 重试；业务上"可忽略"的情况一律返回 200。
 
 ## 事件处理
@@ -109,7 +112,8 @@ CREATE TABLE webhook_events (
 1. 由 payload 的仓库全名定位**已登记**的 repo（大小写不敏感，`listByFullName`）。同一 Gitee 仓库可在多个空间登记，
    事件对每个未删除空间各写一份。未登记或空间均已删除 → 返回 200 并忽略，响应体不区分原因，也不记去重。
 2. 计算 `event_key` 并插入 `webhook_events`，冲突即重复，返回 200 并跳过。
-   `event_key` 取 Gitee 提供的投递 id（若有）；没有则用 `事件类型 + 对象编号 + 动作 + source_updated_at` 的 sha256。
+   `event_key` 取 Gitee 提供的投递 id（若有）；没有则用 `事件类型 + 仓库全名（小写）+ 对象编号 + 动作 + source_updated_at` 的 sha256（必须含仓库名：PR 编号按仓库各自从 1 开始，否则不同仓库的同号事件会被误判重复）。
+   所有入库文本剔除 NUL 字符（Postgres 拒绝）；`source_updated_at` / 评论时间必须在 2000 年至「当前时间 + 1 天」之间，否则按载荷异常忽略。
 3. Issue / PR 事件 → upsert `work_items`。若入站 `source_updated_at` 早于库内值，丢弃（防乱序覆盖）。
    状态归一化为 `open | closed | merged`，无法识别的状态保留原值并记录警告。
 4. 评论事件 → 定位所属工作项；若工作项尚不存在，**丢弃而不是凭空建卡**（避免用评论伪造工作项）。
@@ -122,6 +126,9 @@ CREATE TABLE webhook_events (
 6. 全部写入在 `db.tx` 内完成，去重记录与业务写入同事务，避免"记了去重但没落库"。
 
 ## 权限与安全
+
+- **已知限制：全实例共用一个 Webhook 密钥。** 任何一个在 Gitee 仓库上配置过该密钥的人，都能伪造指向其他已登记仓库的事件
+  （时间戳上限只缓解"冻结"，不能阻止伪造）。需要隔离时，应改为按仓库登记发放独立密钥（加密存储）——后续迭代，未在本期实现。
 
 - 工作项读取：经 `AccessService.requireSpace(principal, spaceId, 'repo.read')`，与仓库地图同级。
 - 工作项写入只来自 Webhook 与"关联 Wiki 页"（需空间 `editor` 及以上，且能读目标页）。

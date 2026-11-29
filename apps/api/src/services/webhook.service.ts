@@ -5,6 +5,12 @@ import { appendAudit } from './audit.service.js';
 
 export type IngestResult = 'accepted' | 'ignored' | 'duplicate';
 
+/** 忽略原因对运维是唯一的排障线索：只记原因与事件名（截断、去控制字符），绝不记载荷内容 */
+function logIgnored(reason: string, event: string | undefined): void {
+  const name = (event ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, 40);
+  console.warn(`[webhook] ignored reason=${reason} event=${name}`);
+}
+
 type Parsed = ReturnType<typeof parseGiteeWebhook>;
 type Actionable = Exclude<Parsed, { type: 'ignored' }>;
 
@@ -24,10 +30,16 @@ export class WebhookService {
     payload: unknown;
   }): Promise<IngestResult> {
     const parsed = parseGiteeWebhook({ ...input, allowedUrlHosts: this.allowedUrlHosts });
-    if (parsed.type === 'ignored') return 'ignored';
+    if (parsed.type === 'ignored') {
+      logIgnored(parsed.reason, input.event);
+      return 'ignored';
+    }
 
     const repoIds = await this.resolveTargets(parsed);
-    if (repoIds.length === 0) return 'ignored';
+    if (repoIds.length === 0) {
+      logIgnored('no_registered_repo', input.event);
+      return 'ignored';
+    }
 
     const actor = await this.db.ports.principals.findById(SYSTEM_WEBHOOK_PRINCIPAL_ID);
     if (!actor) {

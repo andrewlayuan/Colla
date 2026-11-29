@@ -244,3 +244,77 @@ describe('safeGiteeUrl', () => {
     expect(safeGiteeUrl('https://GITEE.com/a', HOSTS)).toBe('https://gitee.com/a');
   });
 });
+
+describe('终审修复', () => {
+  it('落库文本里的 NUL 字符被剔除（Postgres 的 text/jsonb 不接受 \\u0000）', () => {
+    const base = fixture('issue-open');
+    const issue = base.issue as Record<string, unknown>;
+    const r = parse(ISSUE, {
+      ...base,
+      action: 'op\u0000en',
+      issue: {
+        ...issue,
+        number: 'I\u00001',
+        title: '标\u0000题',
+        body: '正\u0000文',
+        user: { login: 'al\u0000ice' },
+      },
+    });
+    expect(r).toMatchObject({
+      type: 'work_item',
+      externalNumber: 'I1',
+      title: '标题',
+      bodyMd: '正文',
+      authorLogin: 'alice',
+      action: 'open',
+    });
+
+    const note = fixture('note-on-issue');
+    const comment = note.comment as Record<string, unknown>;
+    const c = parse(NOTE, {
+      ...note,
+      comment: { ...comment, id: '9\u0000001', body: '评\u0000论' },
+    });
+    expect(c).toMatchObject({ type: 'comment', externalId: '9001', bodyMd: '评论' });
+  });
+
+  it('没有投递 id 时，不同仓库的同号同时间事件去重键不同；仓库名大小写不敏感', () => {
+    const base = fixture('issue-open');
+    const a = parse(ISSUE, base) as { eventKey: string };
+    const b = parse(ISSUE, { ...base, repository: { full_name: 'other/lib' } }) as {
+      eventKey: string;
+    };
+    const upper = parse(ISSUE, { ...base, repository: { full_name: 'ACME/App' } }) as {
+      eventKey: string;
+    };
+    expect(a.eventKey).not.toBe(b.eventKey);
+    expect(a.eventKey).toBe(upper.eventKey);
+
+    const note = fixture('note-on-issue');
+    const n1 = parse(NOTE, note) as { eventKey: string };
+    const n2 = parse(NOTE, { ...note, repository: { full_name: 'other/lib' } }) as {
+      eventKey: string;
+    };
+    expect(n1.eventKey).not.toBe(n2.eventKey);
+  });
+
+  it('更新时间远在未来或早于 2000 年 → malformed（防止冻结工作项 / 数据库日期越界）', () => {
+    const base = fixture('issue-open');
+    const issue = base.issue as Record<string, unknown>;
+    for (const bad of [
+      '9999-12-31T00:00:00Z',
+      '+275760-09-13T00:00:00.000Z',
+      '1969-01-01T00:00:00Z',
+    ]) {
+      expect(parse(ISSUE, { ...base, issue: { ...issue, updated_at: bad } })).toEqual({
+        type: 'ignored',
+        reason: 'malformed',
+      });
+    }
+    const note = fixture('note-on-issue');
+    const comment = note.comment as Record<string, unknown>;
+    expect(
+      parse(NOTE, { ...note, comment: { ...comment, created_at: '9999-12-31T00:00:00Z' } }),
+    ).toEqual({ type: 'ignored', reason: 'malformed' });
+  });
+});

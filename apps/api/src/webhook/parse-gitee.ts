@@ -59,19 +59,33 @@ const MAX_URL_LENGTH = 2000;
 
 const REPO_FULL_NAME = /^[\w.-]+\/[\w.-]+$/;
 
+/** Postgres 的 text / jsonb 不接受 NUL：Gitee 来源的所有落库文本入口都先剔除 */
+const stripNul = (v: string): string => v.replace(/\u0000/g, '');
+const str = z.string().transform(stripNul);
+
 const textOrNull = z
   .string()
   .nullish()
-  .transform((v) => (v && v.trim() ? v : null));
+  .transform((v) => {
+    const clean = v ? stripNul(v) : '';
+    return clean.trim() ? clean : null;
+  });
 
 const user = z.object({ login: textOrNull }).passthrough().nullish();
 
 /** Gitee 编号：Issue 是字符串（I1ABCD），PR 是数字 */
-const externalNumber = z.union([z.string().min(1), z.number().int()]).transform((v) => String(v));
+const externalNumber = z
+  .union([z.string().min(1), z.number().int()])
+  .transform((v) => stripNul(String(v)))
+  .refine((v) => v.length > 0, 'empty identifier');
+
+/** 合理的时间范围：下限 2000 年，上限当前时间 + 1 天，防止伪造「未来时间」冻结乱序保护 */
+const MIN_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
+const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
 
 const timestamp = z.string().transform((v, ctx) => {
   const ms = Date.parse(v);
-  if (Number.isNaN(ms)) {
+  if (Number.isNaN(ms) || ms < MIN_TIMESTAMP_MS || ms > Date.now() + MAX_FUTURE_SKEW_MS) {
     ctx.addIssue({ code: 'custom', message: 'invalid timestamp' });
     return z.NEVER;
   }
@@ -87,14 +101,14 @@ const repository = z
 
 const issueEvent = z
   .object({
-    action: z.string().nullish(),
+    action: str.nullish(),
     repository,
     issue: z
       .object({
         number: externalNumber,
-        title: z.string(),
-        body: z.string().nullish(),
-        state: z.string(),
+        title: str,
+        body: str.nullish(),
+        state: str,
         updated_at: timestamp,
         html_url: z.unknown(),
         user,
@@ -105,14 +119,14 @@ const issueEvent = z
 
 const pullRequestEvent = z
   .object({
-    action: z.string().nullish(),
+    action: str.nullish(),
     repository,
     pull_request: z
       .object({
         number: externalNumber,
-        title: z.string(),
-        body: z.string().nullish(),
-        state: z.string(),
+        title: str,
+        body: str.nullish(),
+        state: str,
         merged: z.boolean().nullish(),
         updated_at: timestamp,
         html_url: z.unknown(),
@@ -124,16 +138,16 @@ const pullRequestEvent = z
 
 const noteEvent = z
   .object({
-    action: z.string().nullish(),
-    noteable_type: z.string(),
+    action: str.nullish(),
+    noteable_type: str,
     repository,
-    note: z.string().nullish(),
+    note: str.nullish(),
     issue: z.object({ number: externalNumber }).passthrough().nullish(),
     pull_request: z.object({ number: externalNumber }).passthrough().nullish(),
     comment: z
       .object({
-        id: z.union([z.string().min(1), z.number().int()]).transform((v) => String(v)),
-        body: z.string().nullish(),
+        id: externalNumber,
+        body: str.nullish(),
         html_url: z.unknown(),
         created_at: timestamp,
         user,
@@ -219,7 +233,14 @@ export function parseGiteeWebhook(input: {
       htmlUrl: safeGiteeUrl(r.data.issue.html_url, allowedUrlHosts),
       sourceUpdatedAt: r.data.issue.updated_at,
       action,
-      eventKey: eventKeyOf(deliveryId, route, r.data.issue.number, action, r.data.issue.updated_at),
+      eventKey: eventKeyOf(
+        deliveryId,
+        route,
+        repoFullName.toLowerCase(),
+        r.data.issue.number,
+        action,
+        r.data.issue.updated_at,
+      ),
     };
   }
 
@@ -243,7 +264,14 @@ export function parseGiteeWebhook(input: {
       htmlUrl: safeGiteeUrl(pr.html_url, allowedUrlHosts),
       sourceUpdatedAt: pr.updated_at,
       action,
-      eventKey: eventKeyOf(deliveryId, route, pr.number, action, pr.updated_at),
+      eventKey: eventKeyOf(
+        deliveryId,
+        route,
+        repoFullName.toLowerCase(),
+        pr.number,
+        action,
+        pr.updated_at,
+      ),
     };
   }
 
@@ -269,6 +297,7 @@ export function parseGiteeWebhook(input: {
     eventKey: eventKeyOf(
       deliveryId,
       route,
+      repoFullName.toLowerCase(),
       `${kind}:${target.number}`,
       comment.id,
       action,

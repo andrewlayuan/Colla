@@ -30,9 +30,6 @@ export class WebhooksController {
     const webhook = this.c.config.webhook;
     if (!webhook) throw AppError.unavailable('Webhook 未配置');
 
-    const ip = clientIp(req) ?? 'unknown';
-    if (!this.limiter.hit(`gitee:${ip}`, RATE_LIMIT, RATE_WINDOW_MS)) throw AppError.rateLimited();
-
     const verdict = verifyGiteeWebhook({
       mode: webhook.signMode,
       secret: webhook.secret,
@@ -42,6 +39,12 @@ export class WebhooksController {
       timestamp: header(req, 'x-gitee-timestamp'),
     });
     if (!verdict.ok) {
+      // 只对验签失败限流：持有密钥的合法投递不会被挡；未认证洪泛只能耗尽失败配额
+      // （反向代理后所有来源共用一个 IP 时，也不会挡住真实的 Gitee 投递）
+      const ip = clientIp(req) ?? 'unknown';
+      if (!this.limiter.hit(`gitee-fail:${ip}`, RATE_LIMIT, RATE_WINDOW_MS)) {
+        throw AppError.rateLimited();
+      }
       console.warn('[webhook] rejected', verdict.reason);
       throw AppError.forbidden('签名无效');
     }

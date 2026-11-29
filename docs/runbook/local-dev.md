@@ -21,7 +21,7 @@ pnpm dev
 验证点：
 
 ```bash
-pnpm test        # shared 87 + editor 11 + api 153（另 1 个仅 Postgres 的用例跳过）+ mcp 14
+pnpm test        # shared 87 + editor 11 + api 160（另 1 个仅 Postgres 的用例跳过）+ mcp 14
 pnpm typecheck
 pnpm build
 ```
@@ -59,23 +59,24 @@ API 启动会自动执行 `apps/api/src/persistence/migrations/*.sql`，已执�
 6. 在 Gitee 点「测试」或新建一个 Issue，随后在空间页的「工作项」里查看
 
 > 当前实现的事件名（`Issue Hook` / `Merge Request Hook` / `Note Hook`）与 `hmac` 签名公式尚未用真实抓包验证
-> （见 spec「待抓包确认」）。首次对接请先在测试仓库抓一份真实请求核对；不符时只需改
-> `apps/api/src/webhook/parse-gitee.ts` 的 `EVENT_ROUTES` 与 `verify.ts` 的 `computeGiteeSign`，并替换 `apps/api/test/fixtures/gitee`。
+> （见 spec「待抓包确认」）。首次对接请先在测试仓库抓一份真实请求核对；不符时需要核对
+> `parse-gitee.ts`（`EVENT_ROUTES`、`NOTEABLE_KINDS`、字段路径）、`verify.ts`（`computeGiteeSign`）、`webhooks.controller.ts`（请求头名），并替换 `apps/api/test/fixtures/gitee`。
+> 全实例共用一个 `GITEE_WEBHOOK_SECRET`：知道该密钥的人可以伪造指向任意已登记仓库的事件，请只把它交给可信的仓库管理员。
 
 ## 5. 常见故障
 
-| 现象                          | 排查                                                                                                                                                                                        |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 启动报「环境变量不合法」      | 缺少 `JWT_SECRET` / `DATA_ENCRYPTION_KEY`（必须是 base64 的 32 字节）                                                                                                                       |
-| 登录 502                      | 未配置 Gitee OAuth，或回调地址与 Gitee 应用不一致                                                                                                                                           |
-| 登录后仍 401                  | Cookie 域/`COOKIE_SECURE` 与访问协议不匹配；HTTPS 场景必须 `COOKIE_SECURE=true`                                                                                                             |
-| 写接口 403 且带 Origin 提示   | 前端域名不在允许列表；检查 `PUBLIC_WEB_BASE_URL`                                                                                                                                            |
-| Bot 调用返回 202              | 正常：AI 写入转建议，需要人在页面上确认                                                                                                                                                     |
-| 迁移失败                      | 手工执行对应 SQL 并检查 `schema_migrations`，不要直接改已应用的迁移文件                                                                                                                     |
-| Webhook 返回 403              | 密钥与 `GITEE_WEBHOOK_SECRET` 不一致，或校验方式（token/hmac）与 `GITEE_WEBHOOK_SIGN_MODE` 不一致；`hmac` 还要检查服务器时钟（时间窗默认 300 秒）。服务端日志有 `[webhook] rejected <原因>` |
-| Webhook 返回 503              | 未配置 `GITEE_WEBHOOK_SECRET`                                                                                                                                                               |
-| Webhook 返回 429              | 同一来源 IP 超过 300 次/分钟；若 API 在反向代理后，所有请求共用代理的 IP，需要留意                                                                                                          |
-| Webhook 返回 200 但没有工作项 | 正常的「静默忽略」：仓库未在任何空间登记、空间已删除、事件类型不支持、评论先于其工作项到达（工作项出现后重发即可）                                                                          |
+| 现象                          | 排查                                                                                                                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 启动报「环境变量不合法」      | 缺少 `JWT_SECRET` / `DATA_ENCRYPTION_KEY`（必须是 base64 的 32 字节）                                                                                                                                                                                      |
+| 登录 502                      | 未配置 Gitee OAuth，或回调地址与 Gitee 应用不一致                                                                                                                                                                                                          |
+| 登录后仍 401                  | Cookie 域/`COOKIE_SECURE` 与访问协议不匹配；HTTPS 场景必须 `COOKIE_SECURE=true`                                                                                                                                                                            |
+| 写接口 403 且带 Origin 提示   | 前端域名不在允许列表；检查 `PUBLIC_WEB_BASE_URL`                                                                                                                                                                                                           |
+| Bot 调用返回 202              | 正常：AI 写入转建议，需要人在页面上确认                                                                                                                                                                                                                    |
+| 迁移失败                      | 手工执行对应 SQL 并检查 `schema_migrations`，不要直接改已应用的迁移文件                                                                                                                                                                                    |
+| Webhook 返回 403              | 密钥与 `GITEE_WEBHOOK_SECRET` 不一致，或校验方式（token/hmac）与 `GITEE_WEBHOOK_SIGN_MODE` 不一致；`hmac` 还要检查服务器时钟（时间窗默认 300 秒）。服务端日志有 `[webhook] rejected <原因>`                                                                |
+| Webhook 返回 503              | 未配置 `GITEE_WEBHOOK_SECRET`                                                                                                                                                                                                                              |
+| Webhook 返回 429              | 同一来源 IP 的**验签失败**超过 300 次/分钟（验签通过的请求不受限流）；多半是密钥配置错误后 Gitee 反复重试，先按 403 排查                                                                                                                                   |
+| Webhook 返回 200 但没有工作项 | 正常的「静默忽略」：仓库未在任何空间登记、空间已删除、事件类型不支持、评论先于其工作项到达（工作项出现后重发即可）。服务端日志有 `[webhook] ignored reason=<unknown_event / malformed / unsupported_target / no_registered_repo> event=<事件名>`，据此区分 |
 
 ## 6. 回滚
 

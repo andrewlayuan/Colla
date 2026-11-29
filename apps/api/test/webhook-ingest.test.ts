@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_WEBHOOK_PRINCIPAL_ID } from '@colla/shared';
 import { createMemoryDb } from '../src/persistence/memory.js';
 import { createPostgresDb } from '../src/persistence/postgres.js';
@@ -297,6 +297,76 @@ describe.each(backends)('Webhook 摄取（$name）', ({ make, isPostgres }) => {
     });
     const [item] = await itemsOf(space.id);
     expect(item!.htmlUrl).toBeNull();
+  });
+
+  it('正文 / 标题 / 评论含 NUL 字符时正常入库（Postgres 对 NUL 报错）', async () => {
+    const { space } = await seedSpace('acme/nul');
+    const repository = { full_name: 'acme/nul' };
+    const base = fixture('issue-open');
+    const res = await svc.ingest({
+      event: ISSUE,
+      deliveryId: 'i-nul',
+      payload: {
+        ...base,
+        repository,
+        action: 'op\u0000en',
+        issue: { ...(base.issue as object), title: '标\u0000题', body: '正\u0000文' },
+      },
+    });
+    expect(res).toBe('accepted');
+    const [item] = await itemsOf(space.id);
+    expect(item).toMatchObject({ title: '标题', bodyMd: '正文' });
+
+    const note = fixture('note-on-issue');
+    const comment = note.comment as Record<string, unknown>;
+    expect(
+      await svc.ingest({
+        event: NOTE,
+        deliveryId: 'c-nul',
+        payload: { ...note, repository, comment: { ...comment, body: '评\u0000论' } },
+      }),
+    ).toBe('accepted');
+    const comments = await db.ports.workItemComments.listByItem(item!.id, 10);
+    expect(comments[0]!.bodyMd).toBe('评论');
+  });
+
+  it('无投递 id 时，两个仓库的同号同时间事件互不被当作重复', async () => {
+    const a = await seedSpace('acme/dup-a');
+    const b = await seedSpace('acme/dup-b');
+    for (const name of ['acme/dup-a', 'acme/dup-b']) {
+      const res = await svc.ingest({
+        event: ISSUE,
+        deliveryId: undefined,
+        payload: { ...fixture('issue-open'), repository: { full_name: name } },
+      });
+      expect(res).toBe('accepted');
+    }
+    expect(await itemsOf(a.space.id)).toHaveLength(1);
+    expect(await itemsOf(b.space.id)).toHaveLength(1);
+  });
+
+  it('被忽略的事件会记一条只含原因与事件名的日志，不含正文', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await svc.ingest({
+        event: 'Push Hook',
+        deliveryId: 'd-log-1',
+        payload: { secret: '正文XYZ' },
+      });
+      await svc.ingest({ event: ISSUE, deliveryId: 'd-log-2', payload: { garbage: '正文XYZ' } });
+      await svc.ingest({
+        event: ISSUE,
+        deliveryId: 'd-log-3',
+        payload: { ...fixture('issue-open'), repository: { full_name: 'nobody/none' } },
+      });
+      const lines = warn.mock.calls.map((c) => c.join(' '));
+      expect(lines.some((l) => l.includes('unknown_event') && l.includes('Push Hook'))).toBe(true);
+      expect(lines.some((l) => l.includes('malformed') && l.includes('Issue Hook'))).toBe(true);
+      expect(lines.some((l) => l.includes('no_registered_repo'))).toBe(true);
+      expect(lines.join('\n')).not.toContain('正文XYZ');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it.skipIf(!isPostgres)(
