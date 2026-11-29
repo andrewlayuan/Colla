@@ -1,0 +1,17 @@
+{
+  "_unverified": true,
+  "hook_name": "merge_request_hooks",
+  "action": "open",
+  "repository": { "full_name": "acme/app", "path_with_namespace": "acme/app" },
+  "pull_request": {
+    "number": 12,
+    "title": "修复登录页白屏",
+    "body": "关联 I1ABCD",
+    "state": "open",
+    "merged": false,
+    "updated_at": "2026-11-28T11:00:00+08:00",
+    "html_url": "https://gitee.com/acme/app/pulls/12",
+    "user": { "login": "bob" }
+  },
+  "sender": { "login": "bob" }
+}

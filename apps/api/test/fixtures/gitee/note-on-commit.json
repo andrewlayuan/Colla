@@ -1,0 +1,16 @@
+{
+  "_unverified": true,
+  "hook_name": "note_hooks",
+  "action": "comment",
+  "noteable_type": "Commit",
+  "noteable_id": 6001,
+  "note": "这个提交有问题",
+  "repository": { "full_name": "acme/app", "path_with_namespace": "acme/app" },
+  "comment": {
+    "id": 9003,
+    "body": "这个提交有问题",
+    "html_url": "https://gitee.com/acme/app/commit/abc123#note_9003",
+    "created_at": "2026-11-28T12:30:00+08:00",
+    "user": { "login": "alice" }
+  }
+}

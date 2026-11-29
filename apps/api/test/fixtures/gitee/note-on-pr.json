@@ -1,0 +1,17 @@
+{
+  "_unverified": true,
+  "hook_name": "note_hooks",
+  "action": "comment",
+  "noteable_type": "PullRequest",
+  "noteable_id": 5001,
+  "note": "LGTM",
+  "repository": { "full_name": "acme/app", "path_with_namespace": "acme/app" },
+  "pull_request": { "number": 12, "title": "修复登录页白屏", "state": "open" },
+  "comment": {
+    "id": 9002,
+    "body": "LGTM",
+    "html_url": "https://gitee.com/acme/app/pulls/12#note_9002",
+    "created_at": "2026-11-28T11:30:00+08:00",
+    "user": { "login": "alice" }
+  }
+}

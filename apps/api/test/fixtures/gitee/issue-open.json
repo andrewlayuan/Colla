@@ -1,0 +1,16 @@
+{
+  "_unverified": true,
+  "hook_name": "issue_hooks",
+  "action": "open",
+  "repository": { "full_name": "acme/app", "path_with_namespace": "acme/app" },
+  "issue": {
+    "number": "I1ABCD",
+    "title": "登录页白屏",
+    "body": "复现步骤：\n1. 打开登录页\n2. 点击登录",
+    "state": "open",
+    "updated_at": "2026-11-28T10:00:00+08:00",
+    "html_url": "https://gitee.com/acme/app/issues/I1ABCD",
+    "user": { "login": "alice" }
+  },
+  "sender": { "login": "alice" }
+}
