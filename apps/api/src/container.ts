@@ -10,6 +10,7 @@ import { RepoService, type GiteeRepoSource } from './services/repo.service.js';
 import { BotService } from './services/bot.service.js';
 import { AuditService } from './services/audit.service.js';
 import { GiteeService } from './services/gitee.service.js';
+import { WebhookService } from './services/webhook.service.js';
 import { CollabRegistry } from './collab/registry.js';
 import { CollabService } from './collab/collab.service.js';
 import { createMemoryDb } from './persistence/memory.js';
@@ -25,6 +26,7 @@ export interface Container {
   repos: RepoService;
   bots: BotService;
   audit: AuditService;
+  webhooks: WebhookService;
   gitee: GiteeService | null;
   collab: CollabService;
   collabRegistry: CollabRegistry;
@@ -50,6 +52,9 @@ export function createContainer(
       : config.gitee
         ? new GiteeService(config.gitee)
         : null;
+  const allowedUrlHosts = [
+    ...new Set(['gitee.com', ...(config.gitee ? [new URL(config.gitee.oauthBase).hostname] : [])]),
+  ];
   const giteeSource: GiteeRepoSource | null = gitee
     ? {
         async listRepos(principalId, page) {
@@ -69,6 +74,7 @@ export function createContainer(
     repos: new RepoService(db, access, giteeSource),
     bots: new BotService(db, access),
     audit: new AuditService(db),
+    webhooks: new WebhookService(db, allowedUrlHosts),
     gitee,
     collab: new CollabService(db, access, config, collabRegistry, overrides.collabRecheckMs),
     collabRegistry,
