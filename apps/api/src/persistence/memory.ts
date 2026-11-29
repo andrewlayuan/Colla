@@ -1,10 +1,13 @@
 import {
   htmlToText,
+  SYSTEM_WEBHOOK_PRINCIPAL_ID,
   type AuditLogEntry,
   type Page,
   type Principal,
   type SpaceRole,
   type User,
+  type WorkItem,
+  type WorkItemComment,
 } from '@colla/shared';
 import type {
   CollabStatesRepo,
@@ -23,6 +26,9 @@ import type {
   SuggestionsRepo,
   UsersRepo,
   VersionsRepo,
+  WebhookEventsRepo,
+  WorkItemCommentsRepo,
+  WorkItemsRepo,
 } from './ports.js';
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -54,6 +60,18 @@ export function createMemoryDb(): Db {
   const audits: Array<AuditLogEntry & { ip: string | null; userAgent: string | null }> = [];
   const giteeTokens = new Map<string, { encryptedToken: string; scope: string | null }>();
   const collabStates = new Map<string, Uint8Array>();
+  const workItems = new Map<string, WorkItem>();
+  const workItemComments = new Map<string, WorkItemComment>();
+  const webhookEventKeys = new Set<string>();
+
+  // 与 003 迁移一致：Webhook 审计主体，不能登录、不持有令牌、不属于任何空间
+  principals.set(SYSTEM_WEBHOOK_PRINCIPAL_ID, {
+    id: SYSTEM_WEBHOOK_PRINCIPAL_ID,
+    type: 'system',
+    displayName: 'Gitee Webhook',
+    userId: null,
+    isPlatformAdmin: false,
+  });
 
   const memberKey = (spaceId: string, principalId: string) => `${spaceId}:${principalId}`;
   const grantKey = (pageId: string, principalId: string) => `${pageId}:${principalId}`;
@@ -427,6 +445,10 @@ export function createMemoryDb(): Db {
       );
       return r ? clone(r) : null;
     },
+    async listByFullName(giteeFullName) {
+      const target = giteeFullName.toLowerCase();
+      return [...repos.values()].filter((r) => r.giteeFullName.toLowerCase() === target).map(clone);
+    },
     async listBySpace(spaceId) {
       return [...repos.values()].filter((r) => r.spaceId === spaceId).map(clone);
     },
@@ -442,6 +464,101 @@ export function createMemoryDb(): Db {
     },
     async remove(id) {
       repos.delete(id);
+      // 与 Postgres 的 ON DELETE CASCADE 一致
+      for (const item of [...workItems.values()]) {
+        if (item.repoId !== id) continue;
+        workItems.delete(item.id);
+        for (const c of [...workItemComments.values()]) {
+          if (c.workItemId === item.id) workItemComments.delete(c.id);
+        }
+      }
+    },
+  };
+
+  const workItemsRepo: WorkItemsRepo = {
+    async upsertFromSource(input) {
+      const existing = [...workItems.values()].find(
+        (w) =>
+          w.repoId === input.repoId &&
+          w.kind === input.kind &&
+          w.externalNumber === input.externalNumber,
+      );
+      if (existing && Date.parse(input.sourceUpdatedAt) < Date.parse(existing.sourceUpdatedAt)) {
+        return { item: clone(existing), applied: false };
+      }
+      const item: WorkItem = {
+        id: existing?.id ?? input.id,
+        spaceId: input.spaceId,
+        repoId: input.repoId,
+        kind: input.kind,
+        externalNumber: input.externalNumber,
+        title: input.title,
+        bodyMd: input.bodyMd,
+        state: input.state,
+        authorLogin: input.authorLogin,
+        htmlUrl: input.htmlUrl,
+        linkedPageId: existing?.linkedPageId ?? null,
+        sourceUpdatedAt: input.sourceUpdatedAt,
+        createdAt: existing?.createdAt ?? input.now,
+        updatedAt: input.now,
+      };
+      workItems.set(item.id, item);
+      return { item: clone(item), applied: true };
+    },
+    async findById(id) {
+      const item = workItems.get(id);
+      return item ? clone(item) : null;
+    },
+    async findByKey(repoId, kind, externalNumber) {
+      const item = [...workItems.values()].find(
+        (w) => w.repoId === repoId && w.kind === kind && w.externalNumber === externalNumber,
+      );
+      return item ? clone(item) : null;
+    },
+    async list(spaceId, opts) {
+      return [...workItems.values()]
+        .filter((w) => w.spaceId === spaceId)
+        .filter((w) => (opts.kind ? w.kind === opts.kind : true))
+        .filter((w) => (opts.state ? w.state === opts.state : true))
+        .filter((w) => (opts.repoId ? w.repoId === opts.repoId : true))
+        .filter((w) => (opts.before ? Date.parse(w.updatedAt) < Date.parse(opts.before) : true))
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        .slice(0, opts.limit)
+        .map(clone);
+    },
+    async setLinkedPage(id, pageId, at) {
+      const item = workItems.get(id);
+      if (!item) throw new Error('work item not found');
+      const next = { ...item, linkedPageId: pageId, updatedAt: at };
+      workItems.set(id, next);
+      return clone(next);
+    },
+  };
+
+  const workItemCommentsRepo: WorkItemCommentsRepo = {
+    async addIfAbsent(input) {
+      const existing = [...workItemComments.values()].find(
+        (c) => c.workItemId === input.workItemId && c.externalId === input.externalId,
+      );
+      if (existing) return { comment: clone(existing), created: false };
+      workItemComments.set(input.id, clone(input));
+      return { comment: clone(input), created: true };
+    },
+    async listByItem(workItemId, limit) {
+      return [...workItemComments.values()]
+        .filter((c) => c.workItemId === workItemId)
+        .sort((a, b) => Date.parse(a.sourceCreatedAt) - Date.parse(b.sourceCreatedAt))
+        .slice(0, limit)
+        .map(clone);
+    },
+  };
+
+  const webhookEventsRepo: WebhookEventsRepo = {
+    async recordIfNew(input) {
+      const key = `${input.provider}:${input.eventKey}`;
+      if (webhookEventKeys.has(key)) return false;
+      webhookEventKeys.add(key);
+      return true;
     },
   };
 
@@ -498,6 +615,9 @@ export function createMemoryDb(): Db {
     audit: auditRepo,
     giteeTokens: giteeTokensRepo,
     collab: collabRepo,
+    workItems: workItemsRepo,
+    workItemComments: workItemCommentsRepo,
+    webhookEvents: webhookEventsRepo,
   };
 
   return {

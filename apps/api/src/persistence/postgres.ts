@@ -11,6 +11,8 @@ import type {
   SpaceMember,
   SpaceRole,
   User,
+  WorkItem,
+  WorkItemComment,
 } from '@colla/shared';
 import type {
   ApiTokensRepo,
@@ -29,6 +31,9 @@ import type {
   SuggestionsRepo,
   UsersRepo,
   VersionsRepo,
+  WebhookEventsRepo,
+  WorkItemCommentsRepo,
+  WorkItemsRepo,
 } from './ports.js';
 
 interface Queryable {
@@ -145,6 +150,37 @@ function toRepo(row: Record<string, unknown>): RepoRegistration {
     archived: Boolean(row.archived),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
+  };
+}
+
+function toWorkItem(row: Record<string, unknown>): WorkItem {
+  return {
+    id: row.id as string,
+    spaceId: row.space_id as string,
+    repoId: row.repo_id as string,
+    kind: row.kind as WorkItem['kind'],
+    externalNumber: row.external_number as string,
+    title: row.title as string,
+    bodyMd: row.body_md as string,
+    state: row.state as string,
+    authorLogin: (row.author_login as string | null) ?? null,
+    htmlUrl: (row.html_url as string | null) ?? null,
+    linkedPageId: (row.linked_page_id as string | null) ?? null,
+    sourceUpdatedAt: iso(row.source_updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  };
+}
+
+function toWorkItemComment(row: Record<string, unknown>): WorkItemComment {
+  return {
+    id: row.id as string,
+    workItemId: row.work_item_id as string,
+    externalId: row.external_id as string,
+    authorLogin: (row.author_login as string | null) ?? null,
+    bodyMd: row.body_md as string,
+    htmlUrl: (row.html_url as string | null) ?? null,
+    sourceCreatedAt: iso(row.source_created_at),
   };
 }
 
@@ -671,6 +707,13 @@ function createPorts(q: Queryable): RepoPorts {
       );
       return rows[0] ? toRepo(rows[0] as Record<string, unknown>) : null;
     },
+    async listByFullName(giteeFullName) {
+      const { rows } = await q.query(
+        'SELECT * FROM repos WHERE lower(gitee_full_name) = lower($1) ORDER BY created_at',
+        [giteeFullName],
+      );
+      return rows.map((r) => toRepo(r as Record<string, unknown>));
+    },
     async listBySpace(spaceId) {
       const { rows } = await q.query(
         'SELECT * FROM repos WHERE space_id = $1 ORDER BY gitee_full_name',
@@ -805,6 +848,137 @@ function createPorts(q: Queryable): RepoPorts {
     },
   };
 
+  const workItems: WorkItemsRepo = {
+    async upsertFromSource(input) {
+      const { rows } = await q.query(
+        `INSERT INTO work_items (id, space_id, repo_id, kind, external_number, title, body_md, state,
+                                 author_login, html_url, source_updated_at, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+         ON CONFLICT (repo_id, kind, external_number) DO UPDATE SET
+           title = EXCLUDED.title,
+           body_md = EXCLUDED.body_md,
+           state = EXCLUDED.state,
+           author_login = EXCLUDED.author_login,
+           html_url = EXCLUDED.html_url,
+           source_updated_at = EXCLUDED.source_updated_at,
+           updated_at = EXCLUDED.updated_at
+         WHERE work_items.source_updated_at <= EXCLUDED.source_updated_at
+         RETURNING *`,
+        [
+          input.id,
+          input.spaceId,
+          input.repoId,
+          input.kind,
+          input.externalNumber,
+          input.title,
+          input.bodyMd,
+          input.state,
+          input.authorLogin,
+          input.htmlUrl,
+          input.sourceUpdatedAt,
+          input.now,
+        ],
+      );
+      if (rows[0]) return { item: toWorkItem(rows[0] as Record<string, unknown>), applied: true };
+      // 条件更新没有命中：库内是更新的版本，原样返回
+      const { rows: current } = await q.query(
+        'SELECT * FROM work_items WHERE repo_id = $1 AND kind = $2 AND external_number = $3',
+        [input.repoId, input.kind, input.externalNumber],
+      );
+      return { item: toWorkItem(current[0] as Record<string, unknown>), applied: false };
+    },
+    async findById(id) {
+      const { rows } = await q.query('SELECT * FROM work_items WHERE id = $1', [id]);
+      return rows[0] ? toWorkItem(rows[0] as Record<string, unknown>) : null;
+    },
+    async findByKey(repoId, kind, externalNumber) {
+      const { rows } = await q.query(
+        'SELECT * FROM work_items WHERE repo_id = $1 AND kind = $2 AND external_number = $3',
+        [repoId, kind, externalNumber],
+      );
+      return rows[0] ? toWorkItem(rows[0] as Record<string, unknown>) : null;
+    },
+    async list(spaceId, opts) {
+      const { rows } = await q.query(
+        `SELECT * FROM work_items
+          WHERE space_id = $1
+            AND ($2::text IS NULL OR kind = $2)
+            AND ($3::text IS NULL OR state = $3)
+            AND ($4::uuid IS NULL OR repo_id = $4)
+            AND ($5::timestamptz IS NULL OR updated_at < $5::timestamptz)
+          ORDER BY updated_at DESC
+          LIMIT $6`,
+        [
+          spaceId,
+          opts.kind ?? null,
+          opts.state ?? null,
+          opts.repoId ?? null,
+          opts.before ?? null,
+          opts.limit,
+        ],
+      );
+      return rows.map((r) => toWorkItem(r as Record<string, unknown>));
+    },
+    async setLinkedPage(id, pageId, at) {
+      const { rows } = await q.query(
+        'UPDATE work_items SET linked_page_id = $2, updated_at = $3 WHERE id = $1 RETURNING *',
+        [id, pageId, at],
+      );
+      return toWorkItem(rows[0] as Record<string, unknown>);
+    },
+  };
+
+  const workItemComments: WorkItemCommentsRepo = {
+    async addIfAbsent(input) {
+      const { rows } = await q.query(
+        `INSERT INTO work_item_comments (id, work_item_id, external_id, author_login, body_md, html_url, source_created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (work_item_id, external_id) DO NOTHING
+         RETURNING *`,
+        [
+          input.id,
+          input.workItemId,
+          input.externalId,
+          input.authorLogin,
+          input.bodyMd,
+          input.htmlUrl,
+          input.sourceCreatedAt,
+        ],
+      );
+      if (rows[0]) {
+        return { comment: toWorkItemComment(rows[0] as Record<string, unknown>), created: true };
+      }
+      const { rows: existing } = await q.query(
+        'SELECT * FROM work_item_comments WHERE work_item_id = $1 AND external_id = $2',
+        [input.workItemId, input.externalId],
+      );
+      return {
+        comment: toWorkItemComment(existing[0] as Record<string, unknown>),
+        created: false,
+      };
+    },
+    async listByItem(workItemId, limit) {
+      const { rows } = await q.query(
+        'SELECT * FROM work_item_comments WHERE work_item_id = $1 ORDER BY source_created_at ASC LIMIT $2',
+        [workItemId, limit],
+      );
+      return rows.map((r) => toWorkItemComment(r as Record<string, unknown>));
+    },
+  };
+
+  const webhookEvents: WebhookEventsRepo = {
+    async recordIfNew(input) {
+      const { rows } = await q.query(
+        `INSERT INTO webhook_events (id, provider, event_key, event_type, received_at)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (provider, event_key) DO NOTHING
+         RETURNING id`,
+        [input.id, input.provider, input.eventKey, input.eventType, input.at],
+      );
+      return rows.length > 0;
+    },
+  };
+
   return {
     users,
     principals,
@@ -819,6 +993,9 @@ function createPorts(q: Queryable): RepoPorts {
     audit,
     giteeTokens,
     collab,
+    workItems,
+    workItemComments,
+    webhookEvents,
   };
 }
 

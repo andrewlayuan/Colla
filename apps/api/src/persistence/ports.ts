@@ -10,6 +10,9 @@ import type {
   SpaceMember,
   SpaceRole,
   User,
+  WorkItem,
+  WorkItemComment,
+  WorkItemKind,
 } from '@colla/shared';
 
 export interface NewSpace {
@@ -233,6 +236,8 @@ export interface ReposRepo {
   }): Promise<RepoRegistration>;
   findById(id: string): Promise<RepoRegistration | null>;
   findByFullName(spaceId: string, giteeFullName: string): Promise<RepoRegistration | null>;
+  /** 大小写不敏感、跨空间：同一个 Gitee 仓库可在多个空间登记 */
+  listByFullName(giteeFullName: string): Promise<RepoRegistration[]>;
   listBySpace(spaceId: string): Promise<RepoRegistration[]>;
   update(id: string, patch: RepoUpdatePatch): Promise<RepoRegistration>;
   remove(id: string): Promise<void>;
@@ -249,6 +254,57 @@ export interface GiteeTokensRepo {
   remove(principalId: string): Promise<void>;
 }
 
+export interface WorkItemUpsertInput {
+  id: string;
+  spaceId: string;
+  repoId: string;
+  kind: WorkItemKind;
+  externalNumber: string;
+  title: string;
+  bodyMd: string;
+  state: string;
+  authorLogin: string | null;
+  htmlUrl: string | null;
+  sourceUpdatedAt: string;
+  now: string;
+}
+
+export interface WorkItemsRepo {
+  /** 键为 (repoId, kind, externalNumber)；入站 sourceUpdatedAt 严格早于库内值时不覆盖，applied=false */
+  upsertFromSource(input: WorkItemUpsertInput): Promise<{ item: WorkItem; applied: boolean }>;
+  findById(id: string): Promise<WorkItem | null>;
+  findByKey(repoId: string, kind: WorkItemKind, externalNumber: string): Promise<WorkItem | null>;
+  list(
+    spaceId: string,
+    opts: {
+      kind?: WorkItemKind;
+      state?: string;
+      repoId?: string;
+      limit: number;
+      before?: string;
+    },
+  ): Promise<WorkItem[]>;
+  setLinkedPage(id: string, pageId: string | null, at: string): Promise<WorkItem>;
+}
+
+export interface WorkItemCommentsRepo {
+  /** 同 (workItemId, externalId) 已存在时不覆盖，返回已有记录且 created=false */
+  addIfAbsent(input: WorkItemComment): Promise<{ comment: WorkItemComment; created: boolean }>;
+  /** 按 sourceCreatedAt 升序 */
+  listByItem(workItemId: string, limit: number): Promise<WorkItemComment[]>;
+}
+
+export interface WebhookEventsRepo {
+  /** true = 首次出现；false = 重复 */
+  recordIfNew(input: {
+    id: string;
+    provider: 'gitee';
+    eventKey: string;
+    eventType: string;
+    at: string;
+  }): Promise<boolean>;
+}
+
 export interface RepoPorts {
   users: UsersRepo;
   principals: PrincipalsRepo;
@@ -263,6 +319,9 @@ export interface RepoPorts {
   audit: AuditRepo;
   giteeTokens: GiteeTokensRepo;
   collab: CollabStatesRepo;
+  workItems: WorkItemsRepo;
+  workItemComments: WorkItemCommentsRepo;
+  webhookEvents: WebhookEventsRepo;
 }
 
 export interface Db {
