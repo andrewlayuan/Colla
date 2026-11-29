@@ -33,6 +33,11 @@ const envSchema = z.object({
   /** 空格分隔。Gitee 没有只读仓库 scope，列仓库需要 projects；只用于服务端，令牌加密存储 */
   GITEE_OAUTH_SCOPE: z.string().default('user_info projects'),
 
+  /** Webhook 签名密钥：token 模式下它就是全部认证，所以至少 16 字符 */
+  GITEE_WEBHOOK_SECRET: z.string().min(16, 'GITEE_WEBHOOK_SECRET 至少 16 字符').optional(),
+  GITEE_WEBHOOK_SIGN_MODE: z.enum(['token', 'hmac']).default('token'),
+  GITEE_WEBHOOK_MAX_SKEW_SECONDS: z.coerce.number().int().min(1).max(3600).default(300),
+
   ALLOW_PRIVATE_NETWORK_EGRESS: booleanish.default(false),
   BOOTSTRAP_ADMIN_LOGINS: z.string().default(''),
 });
@@ -58,6 +63,11 @@ export interface AppConfig {
     apiBase: string;
     scope: string;
   } | null;
+  webhook: {
+    secret: string;
+    signMode: 'token' | 'hmac';
+    maxSkewSeconds: number;
+  } | null;
   allowPrivateNetworkEgress: boolean;
   bootstrapAdminLogins: string[];
 }
@@ -81,11 +91,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         }
       : null;
 
+  const webhook = e.GITEE_WEBHOOK_SECRET
+    ? {
+        secret: e.GITEE_WEBHOOK_SECRET,
+        signMode: e.GITEE_WEBHOOK_SIGN_MODE,
+        maxSkewSeconds: e.GITEE_WEBHOOK_MAX_SKEW_SECONDS,
+      }
+    : null;
+
   if (e.NODE_ENV === 'production' && e.COLLA_PERSISTENCE === 'memory') {
     throw new Error('生产环境不允许使用内存存储');
   }
   if (e.NODE_ENV === 'production' && !gitee) {
     throw new Error('生产环境必须配置 GITEE_CLIENT_ID / GITEE_CLIENT_SECRET');
+  }
+  if (e.NODE_ENV === 'production' && !webhook) {
+    throw new Error('生产环境必须配置 GITEE_WEBHOOK_SECRET');
   }
 
   return {
@@ -102,6 +123,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cookieSecure: e.COOKIE_SECURE,
     cookieDomain: e.COOKIE_DOMAIN ?? null,
     gitee,
+    webhook,
     allowPrivateNetworkEgress: e.ALLOW_PRIVATE_NETWORK_EGRESS,
     bootstrapAdminLogins: e.BOOTSTRAP_ADMIN_LOGINS.split(',')
       .map((s) => s.trim())
