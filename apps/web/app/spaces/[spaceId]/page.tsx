@@ -158,6 +158,11 @@ export default async function SpacePage({
             <div className="empty">这个空间还没有页面。</div>
           )}
 
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 20 }}>
+            <Link href={`/spaces/${spaceId}/work-items`} className="muted">
+              工作项 →
+            </Link>
+          </div>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <h2>仓库（{repos.length}）</h2>
             <Link href={`/spaces/${spaceId}/import`} className="muted">

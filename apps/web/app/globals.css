@@ -305,7 +305,8 @@ label {
   padding-bottom: 6px;
 }
 
-.article pre {
+.article pre,
+.md pre {
   background: #0c0f14;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -313,12 +314,14 @@ label {
   overflow: auto;
 }
 
-.article code {
+.article code,
+.md code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
 }
 
-.article blockquote {
+.article blockquote,
+.md blockquote {
   margin: 16px 0;
   padding: 8px 16px;
   border-left: 3px solid var(--accent);
@@ -326,20 +329,24 @@ label {
   color: #c3cad8;
 }
 
-.article table {
+.article table,
+.md table {
   border-collapse: collapse;
   width: 100%;
   margin: 14px 0;
 }
 
 .article th,
-.article td {
+.article td,
+.md th,
+.md td {
   border: 1px solid var(--line);
   padding: 7px 10px;
   text-align: left;
 }
 
-.article img {
+.article img,
+.md img {
   max-width: 100%;
   border-radius: 8px;
 }
@@ -441,4 +448,16 @@ details summary {
   line-height: 1.4;
   white-space: nowrap;
   user-select: none;
+}
+
+.md {
+  overflow-wrap: anywhere;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
 }

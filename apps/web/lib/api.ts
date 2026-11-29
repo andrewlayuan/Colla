@@ -47,6 +47,33 @@ export interface Repo {
   ownerPrincipalId: string | null;
 }
 
+export interface WorkItem {
+  id: string;
+  spaceId: string;
+  repoId: string;
+  kind: 'issue' | 'pull_request';
+  externalNumber: string;
+  title: string;
+  bodyMd: string;
+  state: string;
+  authorLogin: string | null;
+  htmlUrl: string | null;
+  linkedPageId: string | null;
+  sourceUpdatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  repoFullName: string;
+  linkedPage: { id: string; title: string | null } | null;
+}
+
+export interface WorkItemComment {
+  id: string;
+  authorLogin: string | null;
+  bodyMd: string;
+  htmlUrl: string | null;
+  sourceCreatedAt: string;
+}
+
 async function forwardingHeaders(): Promise<HeadersInit> {
   const store = await cookies();
   return { cookie: store.toString(), accept: 'application/json' };
@@ -86,6 +113,23 @@ export async function listRepos(spaceId: string): Promise<Repo[]> {
   return (await apiGet<Repo[]>(`/api/spaces/${spaceId}/repos`)) ?? [];
 }
 
+export async function listWorkItems(
+  spaceId: string,
+  query: { kind?: string; state?: string } = {},
+): Promise<WorkItem[]> {
+  const params = new URLSearchParams({ limit: '100' });
+  if (query.kind) params.set('kind', query.kind);
+  if (query.state) params.set('state', query.state);
+  return (await apiGet<WorkItem[]>(`/api/spaces/${spaceId}/work-items?${params}`)) ?? [];
+}
+
+export async function getWorkItem(
+  spaceId: string,
+  itemId: string,
+): Promise<(WorkItem & { comments: WorkItemComment[] }) | null> {
+  return apiGet(`/api/spaces/${spaceId}/work-items/${itemId}`);
+}
+
 export async function listAudit(
   spaceId: string,
 ): Promise<Array<{ id: string; action: string; actorType: string; createdAt: string }>> {
@@ -93,7 +137,7 @@ export async function listAudit(
 }
 
 export async function apiSend(
-  method: 'POST' | 'PATCH' | 'DELETE',
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<{ ok: boolean; status: number; data: unknown }> {

@@ -93,3 +93,23 @@ export async function importReposAction(spaceId: string, formData: FormData): Pr
   revalidatePath(`/spaces/${spaceId}`);
   redirect(`/spaces/${spaceId}?imported=${repos.length}`);
 }
+
+export async function linkWorkItemPageAction(
+  spaceId: string,
+  itemId: string,
+  formData: FormData,
+): Promise<void> {
+  const pageId = String(formData.get('pageId') ?? '').trim();
+  const base = `/spaces/${spaceId}/work-items/${itemId}`;
+
+  const res = await apiSend('PUT', `/api/spaces/${spaceId}/work-items/${itemId}/link-page`, {
+    pageId: pageId === '' ? null : pageId,
+  });
+  if (!res.ok) {
+    const message =
+      (res.data as { error?: { message?: string } } | null)?.error?.message ?? '关联失败';
+    redirect(`${base}?error=${encodeURIComponent(message)}`);
+  }
+  revalidatePath(base);
+  redirect(base);
+}
