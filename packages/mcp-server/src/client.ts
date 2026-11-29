@@ -30,6 +30,20 @@ export interface CollaRepo {
   forbidden: string | null;
 }
 
+export interface CollaWorkItem {
+  id: string;
+  kind: string;
+  externalNumber: string;
+  title: string;
+  state: string;
+  authorLogin: string | null;
+  htmlUrl: string | null;
+  repoFullName: string;
+  updatedAt: string;
+  bodyMd?: string;
+  comments?: Array<{ authorLogin: string | null; bodyMd: string; sourceCreatedAt: string }>;
+}
+
 /** 只读客户端：令牌由环境变量提供，MCP 不具备任何写能力 */
 export class CollaClient {
   private readonly baseUrl: string;
@@ -92,6 +106,22 @@ export class CollaClient {
     });
     if (!response.ok) throw new Error(`获取仓库地图失败（${response.status}）`);
     return response.text();
+  }
+
+  async listWorkItems(
+    spaceId: string,
+    opts: { kind?: string; state?: string; limit?: number } = {},
+  ): Promise<CollaWorkItem[]> {
+    const params = new URLSearchParams();
+    if (opts.kind) params.set('kind', opts.kind);
+    if (opts.state) params.set('state', opts.state);
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return this.get<CollaWorkItem[]>(`/api/spaces/${spaceId}/work-items${qs ? `?${qs}` : ''}`);
+  }
+
+  async getWorkItem(spaceId: string, itemId: string): Promise<CollaWorkItem> {
+    return this.get<CollaWorkItem>(`/api/spaces/${spaceId}/work-items/${itemId}`);
   }
 
   async search(

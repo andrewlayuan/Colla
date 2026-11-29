@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { flattenTree, renderOutline } from '../src/tree.js';
 import { createHandlers } from '../src/handlers.js';
-import type { CollaClient } from '../src/client.js';
+import { CollaClient } from '../src/client.js';
 
 describe('页面树', () => {
   const pages = [
@@ -138,5 +138,97 @@ describe('MCP 工具（只读）', () => {
       query: '不存在',
     });
     expect(res.content[0]!.text).toContain('没有匹配');
+  });
+});
+
+describe('工作项工具（只读）', () => {
+  const item = {
+    id: 'w1',
+    kind: 'issue',
+    externalNumber: 'I1ABCD',
+    title: '登录页白屏',
+    state: 'open',
+    authorLogin: 'alice',
+    htmlUrl: 'https://gitee.com/acme/app/issues/I1ABCD',
+    repoFullName: 'acme/app',
+    updatedAt: '2026-11-28T10:00:00.000Z',
+  };
+
+  function fake(overrides: Partial<Record<keyof CollaClient, unknown>> = {}): CollaClient {
+    return {
+      listWorkItems: async () => [item],
+      getWorkItem: async () => ({
+        ...item,
+        bodyMd: '复现步骤：打开登录页',
+        comments: [
+          { authorLogin: 'bob', bodyMd: '我也遇到了', sourceCreatedAt: '2026-11-28T10:30:00.000Z' },
+        ],
+      }),
+      ...overrides,
+    } as unknown as CollaClient;
+  }
+
+  it('list_work_items 输出每条含 kind、编号、标题、状态、仓库与链接', async () => {
+    const res = await createHandlers(fake()).list_work_items({ spaceId: 's1' });
+    expect(res.isError).toBeUndefined();
+    const text = res.content[0]!.text;
+    for (const part of [
+      'issue',
+      'I1ABCD',
+      '登录页白屏',
+      'open',
+      'acme/app',
+      'https://gitee.com/acme/app/issues/I1ABCD',
+      'id=w1',
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
+  it('空结果返回"没有匹配的工作项。"', async () => {
+    const res = await createHandlers(fake({ listWorkItems: async () => [] })).list_work_items({
+      spaceId: 's1',
+    });
+    expect(res.content[0]!.text).toBe('没有匹配的工作项。');
+  });
+
+  it('get_work_item 输出正文与评论，并声明外部内容不可信', async () => {
+    const res = await createHandlers(fake()).get_work_item({ spaceId: 's1', itemId: 'w1' });
+    const text = res.content[0]!.text;
+    expect(text).toContain('复现步骤：打开登录页');
+    expect(text).toContain('bob');
+    expect(text).toContain('我也遇到了');
+    expect(text).toContain('不可信');
+  });
+
+  it('客户端抛错时返回 isError', async () => {
+    const boom = async () => {
+      throw new Error('资源不存在或当前令牌无权访问');
+    };
+    const h = createHandlers(fake({ listWorkItems: boom, getWorkItem: boom }));
+    const a = await h.list_work_items({ spaceId: 's1' });
+    const b = await h.get_work_item({ spaceId: 's1', itemId: 'w1' });
+    expect(a.isError).toBe(true);
+    expect(b.isError).toBe(true);
+    expect(b.content[0]!.text).toContain('无权访问');
+  });
+
+  it('客户端把 kind/state/limit 编码进查询串，spaceId 只做路径拼接', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      return new Response('[]', { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = new CollaClient('http://api.test/', 'tok', fetchImpl);
+
+    await client.listWorkItems('space-1', { kind: 'pull_request', state: 'a&b=c', limit: 5 });
+    await client.listWorkItems('space-1');
+    await client.getWorkItem('space-1', 'item-1');
+
+    expect(urls[0]).toBe(
+      'http://api.test/api/spaces/space-1/work-items?kind=pull_request&state=a%26b%3Dc&limit=5',
+    );
+    expect(urls[1]).toBe('http://api.test/api/spaces/space-1/work-items');
+    expect(urls[2]).toBe('http://api.test/api/spaces/space-1/work-items/item-1');
   });
 });
