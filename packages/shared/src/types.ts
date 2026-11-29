@@ -24,6 +24,12 @@ export type SpaceTemplate = (typeof SPACE_TEMPLATES)[number];
 export const SUGGESTION_STATUSES = ['pending', 'accepted', 'rejected'] as const;
 export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
 
+export const WORK_ITEM_KINDS = ['issue', 'pull_request'] as const;
+export type WorkItemKind = (typeof WORK_ITEM_KINDS)[number];
+
+/** Webhook 写入的审计主体：固定 id 的 system Principal，不能登录、不持有令牌、不属于任何空间 */
+export const SYSTEM_WEBHOOK_PRINCIPAL_ID = '00000000-0000-4000-8000-000000000001';
+
 export interface Principal {
   id: string;
   type: PrincipalType;
@@ -136,7 +142,10 @@ export type AuditAction =
   | 'repo.update'
   | 'repo.delete'
   | 'bot.create'
-  | 'bot.revoke';
+  | 'bot.revoke'
+  | 'webhook.work_item.upsert'
+  | 'webhook.comment.add'
+  | 'work_item.link_page';
 
 export interface AuditLogEntry {
   id: string;
@@ -162,4 +171,36 @@ export interface PageSuggestion {
   decidedByPrincipalId: string | null;
   decidedAt: string | null;
   createdAt: string;
+}
+
+/** Gitee Issue / PR 在空间内的卡片。正文是不可信的 Markdown 原文，渲染方负责过滤 */
+export interface WorkItem {
+  id: string;
+  spaceId: string;
+  repoId: string;
+  kind: WorkItemKind;
+  /** Gitee 侧编号：Issue 形如 "I1X2Y3"，PR 为序号，统一按字符串存 */
+  externalNumber: string;
+  title: string;
+  bodyMd: string;
+  /** 归一化为 open | closed | merged；无法识别的状态保留原值 */
+  state: string;
+  authorLogin: string | null;
+  /** 只接受 https 且主机属于 Gitee 域的链接，否则为 null */
+  htmlUrl: string | null;
+  linkedPageId: string | null;
+  /** Gitee 侧更新时间，用于丢弃乱序旧事件 */
+  sourceUpdatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkItemComment {
+  id: string;
+  workItemId: string;
+  externalId: string;
+  authorLogin: string | null;
+  bodyMd: string;
+  htmlUrl: string | null;
+  sourceCreatedAt: string;
 }

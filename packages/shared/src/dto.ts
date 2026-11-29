@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PAGE_VISIBILITIES, SPACE_TEMPLATES } from './types.js';
+import { PAGE_VISIBILITIES, SPACE_TEMPLATES, WORK_ITEM_KINDS } from './types.js';
 
 const trimmed = (min: number, max: number) => z.string().trim().min(min).max(max);
 
@@ -113,6 +113,18 @@ export const searchQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+export const workItemListQuerySchema = z.object({
+  kind: z.enum(WORK_ITEM_KINDS).optional(),
+  state: trimmed(1, 30).optional(),
+  repoId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  before: z.string().datetime().optional(),
+});
+
+export const workItemLinkPageSchema = z.object({
+  pageId: z.string().uuid().nullable(),
+});
+
 export type SpaceCreateInput = z.infer<typeof spaceCreateSchema>;
 export type SpaceUpdateInput = z.infer<typeof spaceUpdateSchema>;
 export type PageCreateInput = z.infer<typeof pageCreateSchema>;
@@ -123,3 +135,5 @@ export type RepoBatchImportInput = z.infer<typeof repoBatchImportSchema>;
 export type RepoUpdateInput = z.infer<typeof repoUpdateSchema>;
 export type BotCreateInput = z.infer<typeof botCreateSchema>;
 export type MemberUpdateInput = z.infer<typeof memberUpdateSchema>;
+export type WorkItemListInput = z.infer<typeof workItemListQuerySchema>;
+export type WorkItemLinkPageInput = z.infer<typeof workItemLinkPageSchema>;

@@ -8,6 +8,7 @@ export type AppErrorCode =
   | 'rate_limited'
   | 'blocked_url'
   | 'upstream_failed'
+  | 'unavailable'
   | 'internal';
 
 const STATUS: Record<AppErrorCode, number> = {
@@ -19,6 +20,7 @@ const STATUS: Record<AppErrorCode, number> = {
   rate_limited: 429,
   blocked_url: 400,
   upstream_failed: 502,
+  unavailable: 503,
   internal: 500,
 };
 
@@ -57,6 +59,10 @@ export class AppError extends Error {
 
   static rateLimited(message = '请求过于频繁'): AppError {
     return new AppError('rate_limited', message);
+  }
+
+  static unavailable(message = '服务暂不可用'): AppError {
+    return new AppError('unavailable', message);
   }
 
   static blockedUrl(message = '不允许访问该地址', reason = 'blocked'): AppError {
