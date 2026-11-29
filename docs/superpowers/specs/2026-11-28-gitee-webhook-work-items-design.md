@@ -1,6 +1,6 @@
 # 二期设计：Gitee Webhook + Issue/PR 工作项卡片
 
-- 状态：待评审
+- 状态：已实现；事件名与签名算法待真实抓包校准（见下文「待抓包确认」）
 - 日期：2026-11-28
 - 范围：二期的第一个子项目。IM 通知（ADR-0003）、写回 Gitee、看板不在本期。
 
@@ -15,15 +15,20 @@ Gitee 上已登记仓库的 Issue / Pull Request / 评论变化，自动沉淀�
 
 ## 已确认的决策
 
-| 项       | 结论                                                      |
-| -------- | --------------------------------------------------------- |
-| 卡片形态 | 独立实体 `work_items`，不复用 Wiki 页面                   |
-| 验签默认 | `token` 模式；生产建议切 `hmac`                           |
+| 项       | 结论                                                       |
+| -------- | ---------------------------------------------------------- |
+| 卡片形态 | 独立实体 `work_items`，不复用 Wiki 页面                    |
+| 验签默认 | `token` 模式；生产建议切 `hmac`                            |
 | 正文存储 | 存 Markdown 原文 `body_md`，Web 渲染时转义/过滤，不存 HTML |
 
-## 待抓包确认（实现前必须做，不得凭印象编码）
+## 待抓包确认（尚未完成：当前实现基于下列假设，fixture 均标记 `_unverified`）
 
-以下信息来自第三方开源实现，本轮未能从 Gitee 官方文档核实：
+以下信息来自第三方开源实现，本轮未能从 Gitee 官方文档核实。实现时采用的假设：
+`X-Gitee-Event` 取 `Issue Hook` / `Merge Request Hook` / `Note Hook`；评论用 `noteable_type`（`Issue` / `PullRequest`）指向所属对象；
+`hmac` 模式的 `X-Gitee-Token` 为 `base64(HMAC-SHA256(secret, timestamp + "\n" + secret))`；`token` 模式为明文密钥。
+事件路由集中在 `parse-gitee.ts` 的 `EVENT_ROUTES`，签名公式集中在 `verify.ts` 的 `computeGiteeSign`，校准时只需改这两处与 fixture。
+
+待核实项：
 
 1. `X-Gitee-Event` 头与 payload `hook_name` 的实际取值（Issue / Pull Request / Note 各是什么）。
 2. 使用「签名密钥」时 `X-Gitee-Token` 的计算方式（拼接串、编码、是否 URL 编码）。
@@ -46,7 +51,7 @@ CREATE TABLE work_items (
   body_md text NOT NULL DEFAULT '',
   state text NOT NULL,                     -- open | closed | merged（已归一化）
   author_login text,
-  html_url text NOT NULL,
+  html_url text,                           -- 校验失败（非 https / 非 Gitee 域）时为 NULL
   linked_page_id uuid REFERENCES pages (id) ON DELETE SET NULL,
   source_updated_at timestamptz NOT NULL,  -- Gitee 侧更新时间，用于丢弃乱序旧事件
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -83,7 +88,7 @@ CREATE TABLE webhook_events (
 
 新增环境变量（`config.ts` 加载，`.env.example` 已有 `GITEE_WEBHOOK_SECRET`）：
 
-- `GITEE_WEBHOOK_SECRET`：未配置时 Webhook 入口一律返回 503，生产环境启动即报错。
+- `GITEE_WEBHOOK_SECRET`：至少 16 字符（`token` 模式下它就是全部认证）；未配置时 Webhook 入口一律返回 503（错误码 `unavailable`），生产环境启动即报错。
 - `GITEE_WEBHOOK_SIGN_MODE`：`token`（默认）| `hmac`。
 - `GITEE_WEBHOOK_MAX_SKEW_SECONDS`：`hmac` 模式时间窗，默认 300。
 
@@ -91,24 +96,24 @@ CREATE TABLE webhook_events (
 
 `POST /api/webhooks/gitee`，不挂 `AuthGuard`，不走 Origin 检查（服务端到服务端）。
 
-1. 读取原始 body（上限 1MB），保留原始字节供验签；JSON 解析在验签之后。
+1. 请求体上限 1MB（超限 413）。按 Gitee 的签名算法，签名只绑定 `timestamp` 与密钥、不绑定 body，所以验签不需要原始字节；若抓包显示签名绑定了 body，再补 raw body。
 2. 验签（常量时间比较，`crypto.timingSafeEqual`）：
    - `token`：比对 `X-Gitee-Token` 与密钥。
    - `hmac`：按抓包确认的算法校验，并要求 `X-Gitee-Timestamp` 在时间窗内。
-3. 验签失败：返回 403，不记录 body、不写审计，仅计数日志（不含请求内容）。
-4. 限流：按来源 IP 使用现有 `RateLimiter`，超限 429。
+3. 验签失败：返回 403，不记录 body、不写审计，仅记录失败原因（不含请求内容）。
+4. 限流：按来源 IP（`remoteAddress`）使用现有 `RateLimiter`，300 次/分钟，超限 429；限流先于验签。
 5. 验签通过后，处理失败返回 5xx 让 Gitee 重试；业务上"可忽略"的情况一律返回 200。
 
 ## 事件处理
 
-1. 由 payload 的仓库全名定位**已登记**的 repo（大小写不敏感，沿用 `findByFullName`）。
-   未登记 → 返回 200 并忽略，响应体不区分原因。
+1. 由 payload 的仓库全名定位**已登记**的 repo（大小写不敏感，`listByFullName`）。同一 Gitee 仓库可在多个空间登记，
+   事件对每个未删除空间各写一份。未登记或空间均已删除 → 返回 200 并忽略，响应体不区分原因，也不记去重。
 2. 计算 `event_key` 并插入 `webhook_events`，冲突即重复，返回 200 并跳过。
    `event_key` 取 Gitee 提供的投递 id（若有）；没有则用 `事件类型 + 对象编号 + 动作 + source_updated_at` 的 sha256。
 3. Issue / PR 事件 → upsert `work_items`。若入站 `source_updated_at` 早于库内值，丢弃（防乱序覆盖）。
    状态归一化为 `open | closed | merged`，无法识别的状态保留原值并记录警告。
-4. 评论事件 → 定位所属工作项；若工作项尚不存在，**丢弃而不是凭空建卡**（避免用评论伪造工作项），
-   靠下一次 Issue/PR 事件补齐。
+4. 评论事件 → 定位所属工作项；若工作项尚不存在，**丢弃而不是凭空建卡**（避免用评论伪造工作项）。
+   此时不记去重，工作项到达后同一条评论重发仍可入库；已入库的评论再次到达不重复入库、不重复审计。
 5. 写审计 `webhook.work_item.upsert` / `webhook.comment.add`。审计主体为 `system` 类型的 Principal，
    元数据只含仓库、类型、编号，不含正文。注意：一期只在表约束里允许 `system` 取值，**代码里并未创建过
    系统 Principal**，而 `audit_logs.actor_principal_id` 是 NOT NULL。因此本期迁移 `003` 需插入一个固定 id 的
@@ -162,9 +167,9 @@ CREATE TABLE webhook_events (
 
 ## 风险
 
-| 风险                         | 缓解                                                         |
-| ---------------------------- | ------------------------------------------------------------ |
-| 事件名/签名与假设不符        | 抓包 fixture 先行；验签与解析以 fixture 为准                 |
-| Gitee 重试导致重复           | `webhook_events` 唯一键 + 同事务                             |
-| 乱序事件覆盖新数据           | `source_updated_at` 比较                                     |
-| 单实例限制                   | 沿用一期结论；多实例时限流与去重表已在库内，限流再换 Redis   |
+| 风险                  | 缓解                                                       |
+| --------------------- | ---------------------------------------------------------- |
+| 事件名/签名与假设不符 | 抓包 fixture 先行；验签与解析以 fixture 为准               |
+| Gitee 重试导致重复    | `webhook_events` 唯一键 + 同事务                           |
+| 乱序事件覆盖新数据    | `source_updated_at` 比较                                   |
+| 单实例限制            | 沿用一期结论；多实例时限流与去重表已在库内，限流再换 Redis |

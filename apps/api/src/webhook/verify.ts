@@ -1,11 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export type VerifyFailure =
-  | 'missing_token'
-  | 'bad_token'
-  | 'missing_timestamp'
-  | 'stale_timestamp'
-  | 'bad_signature';
+  'missing_token' | 'bad_token' | 'missing_timestamp' | 'stale_timestamp' | 'bad_signature';
 
 export interface VerifyInput {
   mode: 'token' | 'hmac';

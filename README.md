@@ -3,7 +3,7 @@
 自建团队协同研发平台。目标只有一个：**统一团队上下文** —— 产品、研发、运营的知识沉淀在一个 Wiki 里，代码仓库与流程登记在 Gitee 上，人和 Agent 读同一份事实。
 
 - 一期：Wiki 为核心（空间 / 页面 / 页面版本 / 空间与页面级权限 / 全文检索）+ Gitee 登录与仓库地图 + 只读 MCP Server
-- 二期：需求到代码闭环（Gitee Webhook、Issue/PR 卡片、注释与 IM 通知、协同编辑）
+- 二期：需求到代码闭环（Gitee Webhook + Issue/PR 工作项卡片 ✅、协同编辑 ✅；注释与 IM 通知待做）
 - 三期：岗位 Bot（分诊 / 执行 / 验证）+ 可验证的验证闭环
 
 设计文档见 `docs/`，关键取舍见 `docs/adr/`。
@@ -12,8 +12,8 @@
 
 ```
 apps/
-  api/                  NestJS BFF：Gitee OAuth、RBAC、审计、Wiki、仓库、只读 API
-  web/                  Next.js 前端：空间 / 页面 / 仓库地图
+  api/                  NestJS BFF：Gitee OAuth、RBAC、审计、Wiki、仓库、Gitee Webhook、工作项
+  web/                  Next.js 前端：空间 / 页面 / 仓库地图 / 工作项
 packages/
   editor/               前后端共用的 TipTap schema；服务端 HTML <-> Yjs 互转
   shared/               领域类型、权限模型、XSS 过滤、SSRF 网段判定（人与 API 共用）
@@ -68,6 +68,13 @@ Bot 调用 `PATCH /api/pages/:id` 时返回 `202 pending_confirmation`，由人�
 **仓库地图**：`repos` 表强制 `responsibility` 字段；`GET /api/spaces/:id/repo-map` 输出 Markdown，
 MCP 工具 `get_repo_map` 直接返回。批量导入只补骨架，不覆盖人工维护的职责与禁区。
 
+**工作项（Issue / PR 卡片）**：Gitee 已登记仓库的 Issue、PR 与评论经 `POST /api/webhooks/gitee` 落成独立实体
+`work_items`（不是 Wiki 页面），读取权限与仓库地图同级（`repo.read`），可在 Web「工作项」页与 MCP
+`list_work_items` / `get_work_item` 查看，也可关联到同空间的 Wiki 页面。入口不走登录态，靠签名密钥认证
+（`GITEE_WEBHOOK_SECRET`，`token` / `hmac` 两种方式）；去重、乱序保护与审计在同一事务内完成。
+Gitee 来源的文本一律按不可信输入处理：Markdown 渲染不解析原始 HTML、剔除 `javascript:` 链接，`html_url` 必须是 Gitee 域的 https 地址。
+配置步骤见 `docs/runbook/local-dev.md`。
+
 ## 安全基线
 
 | 风险       | 处理                                                                                              |
@@ -78,7 +85,7 @@ MCP 工具 `get_repo_map` 直接返回。批量导入只补骨架，不覆盖人
 | CSRF       | 会话 Cookie `HttpOnly + SameSite=Lax`；写请求校验 `Origin`                                        |
 | SSRF       | `assertPublicHttpUrl` 默认拒绝内网，含 9.\* 10.\* 11.\* 21.\* 30.\* 与回环/链路本地/IPv4 映射地址 |
 | 凭据       | Gitee Token 用 AES-256-GCM 加密入库，密钥仅环境变量；Bot 令牌只存摘要                             |
-| 重放       | OAuth `state` 双提交校验；限流在登录与回调上                                                      |
+| 重放       | OAuth `state` 双提交校验；限流在登录与回调上；Webhook 用投递 id / 事件摘要去重 + 时间窗           |
 | 开放重定向 | 回调只接受站内相对路径                                                                            |
 
 ## 常用命令

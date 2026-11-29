@@ -41,7 +41,12 @@ describe('Issue / PR 事件', () => {
 
   it('PR 事件数字编号被转为字符串', () => {
     const r = parse(PR, fixture('pr-open'));
-    expect(r).toMatchObject({ type: 'work_item', kind: 'pull_request', externalNumber: '12', state: 'open' });
+    expect(r).toMatchObject({
+      type: 'work_item',
+      kind: 'pull_request',
+      externalNumber: '12',
+      state: 'open',
+    });
   });
 
   it('PR merged 事件归一化为 merged', () => {
@@ -86,7 +91,12 @@ describe('评论事件', () => {
 
   it('PR 评论解析出 kind=pull_request 与编号', () => {
     const r = parse(NOTE, fixture('note-on-pr'));
-    expect(r).toMatchObject({ type: 'comment', kind: 'pull_request', externalNumber: '12', externalId: '9002' });
+    expect(r).toMatchObject({
+      type: 'comment',
+      kind: 'pull_request',
+      externalNumber: '12',
+      externalId: '9002',
+    });
   });
 
   it('Commit 评论 → ignored/unsupported_target', () => {

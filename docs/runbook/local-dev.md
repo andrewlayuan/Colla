@@ -21,7 +21,7 @@ pnpm dev
 验证点：
 
 ```bash
-pnpm test        # shared 81 + editor 11 + api 52 + mcp 9
+pnpm test        # shared 87 + editor 11 + api 153（另 1 个仅 Postgres 的用例跳过）+ mcp 14
 pnpm typecheck
 pnpm build
 ```
@@ -47,18 +47,37 @@ API 启动会自动执行 `apps/api/src/persistence/migrations/*.sql`，已执�
 4. 首个管理员用 Gitee 登录 → 建「研发」空间（模板 Agent 手册）→ 注册仓库
 5. 在空间里建 Bot（默认 viewer），把令牌配进 MCP 客户端
 
-## 4. 常见故障
+## 4. 配置 Gitee Webhook（工作项）
 
-| 现象                        | 排查                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------- |
-| 启动报「环境变量不合法」    | 缺少 `JWT_SECRET` / `DATA_ENCRYPTION_KEY`（必须是 base64 的 32 字节）           |
-| 登录 502                    | 未配置 Gitee OAuth，或回调地址与 Gitee 应用不一致                               |
-| 登录后仍 401                | Cookie 域/`COOKIE_SECURE` 与访问协议不匹配；HTTPS 场景必须 `COOKIE_SECURE=true` |
-| 写接口 403 且带 Origin 提示 | 前端域名不在允许列表；检查 `PUBLIC_WEB_BASE_URL`                                |
-| Bot 调用返回 202            | 正常：AI 写入转建议，需要人在页面上确认                                         |
-| 迁移失败                    | 手工执行对应 SQL 并检查 `schema_migrations`，不要直接改已应用的迁移文件         |
+在 Gitee 仓库「管理 → WebHooks」添加：
 
-## 5. 回滚
+1. URL：`PUBLIC_API_BASE_URL/api/webhooks/gitee`（生产必须 HTTPS；Gitee 需要能访问到该地址）
+2. 签名密钥 / 密码：填与 `.env` 里 `GITEE_WEBHOOK_SECRET` 相同的值（至少 16 字符，`openssl rand -base64 24` 生成）
+3. 勾选事件：Issues、Pull Request、评论（Comment）；其他事件会被忽略
+4. 校验方式：本地默认 `GITEE_WEBHOOK_SIGN_MODE=token`（Gitee 里选「密码」）；生产推荐 `hmac`（Gitee 里选「签名密钥」）
+5. 该仓库必须已在某个空间里登记（空间 → 仓库），否则事件会被静默忽略
+6. 在 Gitee 点「测试」或新建一个 Issue，随后在空间页的「工作项」里查看
+
+> 当前实现的事件名（`Issue Hook` / `Merge Request Hook` / `Note Hook`）与 `hmac` 签名公式尚未用真实抓包验证
+> （见 spec「待抓包确认」）。首次对接请先在测试仓库抓一份真实请求核对；不符时只需改
+> `apps/api/src/webhook/parse-gitee.ts` 的 `EVENT_ROUTES` 与 `verify.ts` 的 `computeGiteeSign`，并替换 `apps/api/test/fixtures/gitee`。
+
+## 5. 常见故障
+
+| 现象                          | 排查                                                                                                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 启动报「环境变量不合法」      | 缺少 `JWT_SECRET` / `DATA_ENCRYPTION_KEY`（必须是 base64 的 32 字节）                                                                                                                       |
+| 登录 502                      | 未配置 Gitee OAuth，或回调地址与 Gitee 应用不一致                                                                                                                                           |
+| 登录后仍 401                  | Cookie 域/`COOKIE_SECURE` 与访问协议不匹配；HTTPS 场景必须 `COOKIE_SECURE=true`                                                                                                             |
+| 写接口 403 且带 Origin 提示   | 前端域名不在允许列表；检查 `PUBLIC_WEB_BASE_URL`                                                                                                                                            |
+| Bot 调用返回 202              | 正常：AI 写入转建议，需要人在页面上确认                                                                                                                                                     |
+| 迁移失败                      | 手工执行对应 SQL 并检查 `schema_migrations`，不要直接改已应用的迁移文件                                                                                                                     |
+| Webhook 返回 403              | 密钥与 `GITEE_WEBHOOK_SECRET` 不一致，或校验方式（token/hmac）与 `GITEE_WEBHOOK_SIGN_MODE` 不一致；`hmac` 还要检查服务器时钟（时间窗默认 300 秒）。服务端日志有 `[webhook] rejected <原因>` |
+| Webhook 返回 503              | 未配置 `GITEE_WEBHOOK_SECRET`                                                                                                                                                               |
+| Webhook 返回 429              | 同一来源 IP 超过 300 次/分钟；若 API 在反向代理后，所有请求共用代理的 IP，需要留意                                                                                                          |
+| Webhook 返回 200 但没有工作项 | 正常的「静默忽略」：仓库未在任何空间登记、空间已删除、事件类型不支持、评论先于其工作项到达（工作项出现后重发即可）                                                                          |
+
+## 6. 回滚
 
 - 应用：`git revert` + 重新 `docker compose up -d --build`
 - 数据库：迁移只前滚。回滚先备份（`pg_dump`），再按版本单独写反向 SQL，禁止删表了事

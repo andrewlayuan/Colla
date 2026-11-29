@@ -67,9 +67,7 @@ const textOrNull = z
 const user = z.object({ login: textOrNull }).passthrough().nullish();
 
 /** Gitee 编号：Issue 是字符串（I1ABCD），PR 是数字 */
-const externalNumber = z
-  .union([z.string().min(1), z.number().int()])
-  .transform((v) => String(v));
+const externalNumber = z.union([z.string().min(1), z.number().int()]).transform((v) => String(v));
 
 const timestamp = z.string().transform((v, ctx) => {
   const ms = Date.parse(v);
@@ -179,7 +177,11 @@ function eventKeyOf(deliveryId: string | undefined, ...parts: string[]): string 
   return id && id.length <= 200 ? id : hashKey(...parts);
 }
 
-function normalizeState(kind: WorkItemKind, raw: string, merged: boolean | null | undefined): string {
+function normalizeState(
+  kind: WorkItemKind,
+  raw: string,
+  merged: boolean | null | undefined,
+): string {
   const state = raw.trim().toLowerCase();
   if (kind === 'pull_request' && (merged === true || state === 'merged')) return 'merged';
   if (state === 'open' || state === 'closed') return state;
@@ -217,13 +219,7 @@ export function parseGiteeWebhook(input: {
       htmlUrl: safeGiteeUrl(r.data.issue.html_url, allowedUrlHosts),
       sourceUpdatedAt: r.data.issue.updated_at,
       action,
-      eventKey: eventKeyOf(
-        deliveryId,
-        route,
-        r.data.issue.number,
-        action,
-        r.data.issue.updated_at,
-      ),
+      eventKey: eventKeyOf(deliveryId, route, r.data.issue.number, action, r.data.issue.updated_at),
     };
   }
 
