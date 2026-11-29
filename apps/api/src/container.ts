@@ -11,6 +11,7 @@ import { BotService } from './services/bot.service.js';
 import { AuditService } from './services/audit.service.js';
 import { GiteeService } from './services/gitee.service.js';
 import { WebhookService } from './services/webhook.service.js';
+import { WorkItemService } from './services/work-item.service.js';
 import { CollabRegistry } from './collab/registry.js';
 import { CollabService } from './collab/collab.service.js';
 import { createMemoryDb } from './persistence/memory.js';
@@ -27,6 +28,7 @@ export interface Container {
   bots: BotService;
   audit: AuditService;
   webhooks: WebhookService;
+  workItems: WorkItemService;
   gitee: GiteeService | null;
   collab: CollabService;
   collabRegistry: CollabRegistry;
@@ -75,6 +77,7 @@ export function createContainer(
     bots: new BotService(db, access),
     audit: new AuditService(db),
     webhooks: new WebhookService(db, allowedUrlHosts),
+    workItems: new WorkItemService(db, access),
     gitee,
     collab: new CollabService(db, access, config, collabRegistry, overrides.collabRecheckMs),
     collabRegistry,

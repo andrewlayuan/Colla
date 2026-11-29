@@ -64,11 +64,15 @@ describe('POST /api/webhooks/gitee（token 模式）', () => {
     await started.app.close();
   });
 
-  it('合法 Issue 事件 → 200，审计出现 webhook.work_item.upsert', async () => {
+  it('合法 Issue 事件 → 200，审计出现 webhook.work_item.upsert，工作项可经 API 查到', async () => {
     const res = await post(good(), fixture('issue-open'));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
     expect(await auditActions(http, cookie, spaceId)).toContain('webhook.work_item.upsert');
+    const items = await http.get(`/api/spaces/${spaceId}/work-items`).set('Cookie', cookie);
+    expect(items.status).toBe(200);
+    expect(items.body).toHaveLength(1);
+    expect(items.body[0]).toMatchObject({ kind: 'issue', externalNumber: 'I1ABCD' });
   });
 
   it('错误 token → 403，审计与工作项均无新增', async () => {

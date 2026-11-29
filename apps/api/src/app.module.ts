@@ -6,6 +6,7 @@ import { SpacesController } from './http/spaces.controller.js';
 import { PagesController } from './http/pages.controller.js';
 import { ReposController } from './http/repos.controller.js';
 import { WebhooksController } from './http/webhooks.controller.js';
+import { WorkItemsController } from './http/work-items.controller.js';
 
 @Module({})
 export class AppModule {
@@ -19,6 +20,7 @@ export class AppModule {
         PagesController,
         ReposController,
         WebhooksController,
+        WorkItemsController,
       ],
       providers: [{ provide: CONTAINER, useValue: container }],
     };
